@@ -13,3 +13,13 @@ services:
       - redis
     ports:
       - "8001:8000"
+
+  service2:
+    build: ./service
+    environment:
+      - REDIS_HOST=redis
+      - CAPACITY=1000
+    depends_on:
+      - redis
+    ports:
+      - "8002:8000"

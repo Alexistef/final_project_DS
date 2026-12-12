@@ -4,6 +4,7 @@ URL = "http://localhost:8001"
 CAPACITY = 1000
 REQUESTS = 5000
 
+#This test run until the 1000 capacity is reached, and then it checks that the remaining requests are refused with a 409 status code. It also checks that the Redis state is consistent with the expected capacity and remaining reservations.
 async def main():
     async with httpx.AsyncClient(timeout=30, limits=httpx.Limits(max_connections=200)) as c:
         await c.post(f"{URL}/reset")
