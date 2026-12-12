@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reservation test runner</title>
+</head>
+<body>
+  <h1>Reservation test runner</h1>
+  <form id="scenario-form">
+    <p>
+      <label>
+        <input id="autoscaler" type="checkbox" checked>
+        Enable autoscaler (up to 6 services)
+      </label>
+    </p>
+    <p id="service-count-row">
+      <label for="service-count">Fixed number of services:</label>
+      <input id="service-count" type="number" min="1" max="20" value="3">
+    </p>
+    <p>
+      <label for="capacity">Seat capacity:</label>
+      <input id="capacity" type="number" min="1" max="100000" value="1000" required>
+    </p>
+    <p>
+      <label for="requests">Number of requests:</label>
+      <input id="requests" type="number" min="1" max="100000" value="5000" required>
+    </p>
+    <button id="start-button" type="submit">Run scenario</button>
+  </form>
+
+  <p id="message" aria-live="polite"></p>
+  <section id="progress" hidden>
+    <h2>Run status</h2>
+    <p id="run-summary"></p>
+    <p id="request-progress"></p>
+    <h3>Live services</h3>
+    <table border="1" cellpadding="5">
+      <thead>
+        <tr><th>Service</th><th>Status</th><th>Active requests</th><th>Processed</th><th>Failures</th></tr>
+      </thead>
+      <tbody id="services"></tbody>
+    </table>
+    <p id="actions"></p>
+    <p id="warning"></p>
+    <div id="result" hidden>
+      <h3>Final result</h3>
+      <p id="result-status"></p>
+      <ul id="result-details"></ul>
+    </div>
+  </section>
+
+  <script>
+    const form = document.getElementById("scenario-form");
+    const autoscaler = document.getElementById("autoscaler");
+    const serviceCountRow = document.getElementById("service-count-row");
+    const startButton = document.getElementById("start-button");
+    const message = document.getElementById("message");
+    const progress = document.getElementById("progress");
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
+
+    function updateMode() {
+      serviceCountRow.hidden = autoscaler.checked;
+    }
+    autoscaler.addEventListener("change", updateMode);
+    updateMode();
+
+    async function readJsonResponse(response) {
+      const body = await response.text();
+      if (!body.trim()) {
+        throw new Error(
+          `The server returned an empty response (HTTP ${response.status}). ` +
+          "Check the dashboard server output for details."
+        );
+      }
+
+      let data;
+      try {
+        data = JSON.parse(body);
+      } catch {
+        throw new Error(
+          `The server returned an invalid response (HTTP ${response.status}): ` +
+          body.slice(0, 200)
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(data.detail || `The server returned HTTP ${response.status}.`);
+      }
+      return data;
+    }
+
+    async function refresh(run) {
+      progress.hidden = false;
+      const active = ["queued", "preparing", "starting", "running", "cleaning"].includes(run.status);
+      startButton.disabled = active;
+      message.textContent = run.error || "";
+      document.getElementById("run-summary").textContent =
+        `Status: ${run.status} — elapsed: ${run.elapsed_seconds || 0}s`;
+      document.getElementById("request-progress").textContent =
+        `Requests: ${run.completed_requests}/${run.config.requests} — ` +
+        `reservations: ${run.successful_reservations} — ` +
+        `rejected: ${run.rejected_reservations} — errors: ${run.request_errors}`;
+      document.getElementById("services").innerHTML = run.services.map((service) =>
+        `<tr><td>${escapeHtml(service.name)}</td>` +
+        `<td>${service.healthy ? "ready" : "unavailable"}${service.draining ? " (draining)" : ""}</td>` +
+        `<td>${service.active}</td><td>${service.total}</td><td>${service.failures}</td></tr>`
+      ).join("");
+      document.getElementById("actions").textContent =
+        run.autoscaler_actions.length
+          ? `Autoscaler actions: ${run.autoscaler_actions.join(", ")}`
+          : "";
+      document.getElementById("warning").textContent =
+        run.metrics_warning ? `Metrics warning: ${run.metrics_warning}` : "";
+
+      const result = document.getElementById("result");
+      result.hidden = !run.result;
+      if (run.result) {
+        document.getElementById("result-status").textContent =
+        run.result.success ? "Success: scenario passed." : "Failure: unexpected results.";
+        document.getElementById("result-details").innerHTML = [
+        `Duration: ${run.result.duration_seconds}s`,
+        `Reservations: ${run.result.redis_reservations}/${run.result.expected_reservations} expected`,
+        `Rejected requests: ${run.result.rejected_reservations}/${run.result.expected_rejections} expected`,
+        `Seats remaining: ${run.result.remaining_places}`,
+        `Request errors: ${run.result.request_errors}`
+        ].map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+        if (run.cleanup_errors && run.cleanup_errors.length) {
+        message.textContent = `Cleanup incomplete: ${run.cleanup_errors.join("; ")}`;
+        }
+      }
+
+      if (active) {
+        window.setTimeout(async () => {
+          try {
+            const response = await fetch("/api/runs/current", {cache: "no-store"});
+            await refresh(await readJsonResponse(response));
+          } catch (error) {
+            message.textContent = `Monitoring error: ${error.message}`;
+          }
+        }, 800);
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      startButton.disabled = true;
+      message.textContent = "Preparing containers...";
+      try {
+        const response = await fetch("/api/runs", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          cache: "no-store",
+          body: JSON.stringify({
+            autoscaler: autoscaler.checked,
+            service_count: Number(document.getElementById("service-count").value),
+            capacity: Number(document.getElementById("capacity").value),
+            requests: Number(document.getElementById("requests").value)
+          })
+        });
+        const run = await readJsonResponse(response);
+        await refresh(run);
+      } catch (error) {
+        message.textContent = `Could not start scenario: ${error.message}`;
+        startButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
