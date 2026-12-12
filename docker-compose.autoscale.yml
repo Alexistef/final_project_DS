@@ -1,0 +1,28 @@
+name: autoscale
+
+services:
+  redis:
+    image: redis:7
+
+  service1:
+    build:
+      context: ./service
+      dockerfile: Dockerfile.sim
+    image: reservation-service-sim:latest
+    env_file: autoscale.env
+    depends_on:
+      - redis
+
+  lb:
+    build:
+      context: ./lb
+      dockerfile: Dockerfile.dynamic
+    environment:
+      - BACKENDS=http://service1:8000
+      - HEALTH_INTERVAL=2
+    ports:
+      - "8000:8000"
+
+networks:
+  default:
+    name: autoscale-net
