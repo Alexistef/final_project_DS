@@ -10,6 +10,9 @@ CAPACITY = int(os.getenv("CAPACITY", "1000"))
 
 # Atomique : Redis exécute tout le script sans interruption
 RESERVE_LUA = """
+if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
+  return 2
+end
 local left = tonumber(redis.call('GET', KEYS[1]))
 if left and left > 0 then
   redis.call('DECR', KEYS[1])
@@ -31,6 +34,8 @@ async def reserve(user_id: str):
     ok = await app.state.reserve(keys=[f"{EVENT}:remaining", f"{EVENT}:reservations"], args=[user_id])
     if ok == 1:
         return {"status": "reserved", "user": user_id}
+    elif ok == 2:
+        return {"status": "already reserved", "user": user_id}
     raise HTTPException(status_code=409, detail="sold out")
 
 @app.get("/remaining")

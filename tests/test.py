@@ -8,7 +8,7 @@ REQUESTS = 5000
 async def main():
     async with httpx.AsyncClient(timeout=30, limits=httpx.Limits(max_connections=200)) as c:
         await c.post(f"{URL}/reset")
-        sem = asyncio.Semaphore(200)
+        sem = asyncio.Semaphore(200) #c'est le nombre de tache autorisée à continué le code, s'il y a 200 taches en cours les autres doivent attendre
 
         async def one(i):
             async with sem:

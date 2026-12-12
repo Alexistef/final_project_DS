@@ -1,25 +1,61 @@
+# -------- Phase 1 --------
+# services:
+#   redis:
+#     image: redis:7
+#     ports:
+#       - "6379:6379"
+
+#   service:
+#     build: ./service
+#     environment:
+#       - REDIS_HOST=redis
+#       - CAPACITY=1000
+#     depends_on:
+#       - redis
+#     ports:
+#       - "8001:8000"
+
+#   service2:
+#     build: ./service
+#     environment:
+#       - REDIS_HOST=redis
+#       - CAPACITY=1000
+#     depends_on:
+#       - redis
+#     ports:
+#       - "8002:8000"
+
+# -------- Phase 1 --------
+
+
+# -------- Phase 2 --------
+x-service: &svc
+  build: ./service
+  environment:
+    - REDIS_HOST=redis
+    - CAPACITY=1000
+  depends_on:
+    - redis
+
 services:
   redis:
     image: redis:7
-    ports:
-      - "6379:6379"
 
-  service:
-    build: ./service
-    environment:
-      - REDIS_HOST=redis
-      - CAPACITY=1000
-    depends_on:
-      - redis
-    ports:
-      - "8001:8000"
-
+  service1:
+    <<: *svc
   service2:
-    build: ./service
+    <<: *svc
+  service3:
+    <<: *svc
+
+  lb:
+    build: ./lb
     environment:
-      - REDIS_HOST=redis
-      - CAPACITY=1000
+      - BACKENDS=http://service1:8000,http://service2:8000,http://service3:8000
+      - HEALTH_INTERVAL=2
     depends_on:
-      - redis
+      - service1
+      - service2
+      - service3
     ports:
-      - "8002:8000"
+      - "8000:8000"
